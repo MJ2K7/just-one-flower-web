@@ -5,7 +5,9 @@ export class MeadowAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private plucks: AudioBuffer[] = [];
-  private grassBuf: AudioBuffer | null = null;
+  private grassSteps: AudioBuffer[] = [];
+  private woodSteps: AudioBuffer[] = [];
+  private stepIndex = 0;
   private cutBuf: AudioBuffer | null = null;
   private windNode: AudioBufferSourceNode | null = null;
   private riverGain: GainNode | null = null;
@@ -94,11 +96,54 @@ export class MeadowAudio {
       riverNode.start();
 
       const rng = new SeededRandom(135);
-      let noise = 0;
-      this.grassBuf = MeadowAudio.makeBuffer(ctx, 9800, (t) => {
-        noise = lerp(noise, rng.next01() * 2 - 1, 0.12);
-        return Math.min(1, t * 60) * Math.exp(-17 * t) * (0.56 * noise + 0.18 * Math.sin(2 * PI * (109 - 177 * t) * t));
+      // 4 soft, natural grassy rustle footsteps (varied heel touch + double-wave grass blade swish)
+      this.grassSteps = Array.from({ length: 4 }, (_, v) => {
+        const vrng = new SeededRandom(135 + v * 97);
+        let lp = 0;
+        let lpSlow = 0;
+        let hpPrev = 0;
+        const heelFreq = 76 + v * 5;
+        const swishCenter = 0.068 + (v % 2) * 0.014;
+        const crackleAt = 0.032 + v * 0.017;
+        return MeadowAudio.makeBuffer(ctx, 11500, (t) => {
+          const white = vrng.next01() * 2 - 1;
+          lp = lerp(lp, white, 0.28 + (v % 3) * 0.04);
+          lpSlow = lerp(lpSlow, lp, 0.14);
+          const midBand = lp - lpSlow; // soft ~1.2–2.6 kHz grass brush
+          const highBand = white - hpPrev;
+          hpPrev = lerp(hpPrev, white, 0.55); // airy blade whisper
+          const heelEnv = Math.min(1, t * 180) * Math.exp(-36 * t);
+          const swishEnv = Math.exp(-Math.pow((t - swishCenter) / 0.046, 2));
+          const tailEnv = Math.min(1, t * 120) * Math.exp(-15 * t);
+          const heel = 0.065 * heelEnv * Math.sin(2 * PI * (heelFreq - 28 * t) * t);
+          const brush = midBand * (0.48 * tailEnv + 0.55 * swishEnv);
+          const whisper = highBand * 0.16 * swishEnv;
+          const stalk = 0.09 * midBand * Math.exp(-Math.abs(t - crackleAt) * 190);
+          return (heel + brush + whisper + stalk) * 0.92;
+        });
       });
+
+      // 2 warm hollow cedar plank taps for the arched river bridges
+      this.woodSteps = Array.from({ length: 2 }, (_, v) => {
+        const vrng = new SeededRandom(419 + v * 61);
+        let scuff = 0;
+        const f1 = v === 0 ? 148 : 162;
+        const f2 = v === 0 ? 268 : 292;
+        const f3 = v === 0 ? 445 : 488;
+        return MeadowAudio.makeBuffer(ctx, 7200, (t) => {
+          const white = vrng.next01() * 2 - 1;
+          scuff = lerp(scuff, white, 0.19);
+          const atk = Math.min(1, t * 650);
+          const knock =
+            atk *
+            (0.42 * Math.exp(-44 * t) * Math.sin(2 * PI * f1 * t) +
+              0.24 * Math.exp(-62 * t) * Math.sin(2 * PI * f2 * t) +
+              0.12 * Math.exp(-88 * t) * Math.sin(2 * PI * f3 * t));
+          const sole = scuff * 0.16 * Math.min(1, t * 260) * Math.exp(-34 * t);
+          return knock + sole;
+        });
+      });
+
       this.cutBuf = MeadowAudio.makeBuffer(ctx, 5750, (t) => {
         const edge = rng.next01() * 2 - 1;
         return 0.52 * edge * (Math.exp(-144 * t) + 0.6 * Math.exp(-185 * Math.abs(t - 0.047))) + 0.23 * Math.sin(2 * PI * 1630 * t) * Math.exp(-71 * t);
@@ -138,9 +183,15 @@ export class MeadowAudio {
     src.start();
   }
 
-  stepSound(bob: number, muted: boolean): void {
+  stepSound(bob: number, muted: boolean, onBridge = false): void {
     if (muted) return;
-    this.playOneShot(this.grassBuf, 0.32, 0.91 + 0.15 * Math.abs(Math.sin(bob * 5)));
+    const pool = onBridge ? this.woodSteps : this.grassSteps;
+    if (pool.length === 0) return;
+    const idx = this.stepIndex++ % pool.length;
+    const wobble = 0.04 * Math.sin(bob * 5 + idx * 1.7);
+    const pitch = (onBridge ? 0.96 : 0.94) + (idx % 2 === 0 ? 0.0 : 0.05) + wobble;
+    const volume = onBridge ? 0.22 + 0.02 * Math.abs(Math.cos(bob * 3)) : 0.23 + 0.03 * Math.abs(Math.sin(bob * 4));
+    this.playOneShot(pool[idx], volume, pitch);
   }
 
   pluck(k: number, isWalk: boolean, stage: number, muted: boolean): void {

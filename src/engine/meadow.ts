@@ -1515,7 +1515,9 @@ export class MeadowGame {
     this.footPhase += stride;
     if (this.footPhase > 1.72) {
       this.footPhase = 0;
-      if (this.plot.stage < 5) this.audio.stepSound(this.bob, this.muted);
+      if (this.plot.stage < 5) {
+        this.audio.stepSound(this.bob, this.muted, Landscape.isOnBridge(this.pos.x, this.pos.z));
+      }
     }
 
     if (this.keysPressed.has('KeyQ') && this.plot.ready) {

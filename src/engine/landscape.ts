@@ -270,6 +270,9 @@ export class Landscape {
     }
     return null;
   }
+  static isOnBridge(x: number, z: number): boolean {
+    return Landscape.onDeck(x, z) !== null;
+  }
   static floor(x: number, z: number): number {
     const d = Landscape.onDeck(x, z);
     return d !== null ? d : Landscape.y(x, z);
